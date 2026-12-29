@@ -122,6 +122,16 @@ async function saveEvent(env,body){
  }else await env.DB.prepare('INSERT INTO events (id,'+Object.keys(fields).join(',')+',created_at,updated_at) VALUES ('+Array(Object.keys(fields).length+3).fill('?').join(',')+')').bind(id,...Object.values(fields),now,now).run();
  return eventObject(await env.DB.prepare('SELECT * FROM events WHERE id=?').bind(id).first());
 }
+async function deleteCommunityEvent(env,body){
+ const id=text(body,'id',64,true);
+ if(!Number.isInteger(body.revision))fail(400,'請重新讀取活動後再刪除。');
+ const result=await env.DB.prepare("DELETE FROM events WHERE id=? AND kind='community' AND revision=? AND NOT EXISTS (SELECT 1 FROM registrations WHERE event_id=events.id)").bind(id,body.revision).run();
+ if(result.meta.changes)return {ok:true};
+ const event=await env.DB.prepare('SELECT kind,revision FROM events WHERE id=?').bind(id).first();
+ if(!event||event.kind!=='community')fail(404,'找不到共學活動。');
+ if(event.revision!==body.revision)fail(409,'此活動已被更新，請重新開啟列表再刪除。');
+ fail(409,'此活動已有報名紀錄，為保護報名資料，無法直接刪除。');
+}
 async function register(request,env,body){
  await limited(request,env,'register',20,3600);
  const fields=Object.fromEntries(Object.entries({request_id:80,name:80,phone:30,line_id:100,city:20}).map(([k,max])=>[k,text(body,k,max,true)]));
@@ -149,7 +159,7 @@ export default {
     if(p==='/api/health')return reply(request,env,{ok:true,version:'2026-10-05'});
     if(p==='/api/session'){const s=await session(request,env);return reply(request,env,{authenticated:!!s,csrf:s?.csrf||null,user:s?{email:s.email,role:s.role}:null,localPreview:false});}
     if(p==='/api/admin/users')return reply(request,env,{users:await listUsers(env,await admin(request,env))});
-    if(p==='/api/events'){const {results}=await env.DB.prepare('SELECT * FROM events ORDER BY start_date,id').all();return reply(request,env,{events:results.map(eventObject),today:today(),timeZone:'Asia/Taipei',sheetsConnected:!!(await settings(env)).url});}
+    if(p==='/api/events'){const {results}=await env.DB.prepare('SELECT * FROM events ORDER BY start_date,id').all();return reply(request,env,{events:results.map(eventObject),today:today(),timeZone:'Asia/Taipei',canDeleteCommunityEvents:true,sheetsConnected:!!(await settings(env)).url});}
     if(p==='/api/registrations'){await admin(request,env);const {results}=await env.DB.prepare('SELECT r.*,e.title AS event_title FROM registrations r LEFT JOIN events e ON e.id=r.event_id ORDER BY r.created_at DESC').all();return reply(request,env,{registrations:results});}
     if(p==='/api/sheets-setup'){
      requireOwner(await admin(request,env));let config=await settings(env);if(!config.secret){config.secret=random();await putSettings(env,config);}
@@ -175,6 +185,7 @@ export default {
    if(p==='/api/admin/users')return reply(request,env,await changeUser(env,current,body));
    if(p==='/api/logout'){await env.DB.prepare('DELETE FROM admin_sessions WHERE token_hash=?').bind(current.token_hash).run();return reply(request,env,{ok:true},200,'__Host-haodao_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0');}
    if(p==='/api/events')return reply(request,env,{event:await saveEvent(env,body)});
+   if(p==='/api/events/delete')return reply(request,env,await deleteCommunityEvent(env,body));
    if(p==='/api/uploads'){
     await limited(request,env,'upload',100,3600);const b64=text(body,'data',11200000,true);
     if(!/^[A-Za-z0-9+/]+={0,2}$/.test(b64))fail(400,'照片格式不正確。');
@@ -204,3 +215,4 @@ export default {
  }
 };
 export {imageInfo,validDate,constantEqual};
+

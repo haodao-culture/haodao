@@ -249,7 +249,7 @@ window.HaodaoEvents = (() => {
       open(`<h2 id="dialog-title">無法開啟管理功能</h2><p>${esc(error.message)}</p>`);
     }
   }
-  async function dashboard(kind, archived = false) {
+  async function dashboard(kind, archived = false, notice = '') {
     try {
       const data = await api('events');
       all = data.events;
@@ -267,12 +267,14 @@ window.HaodaoEvents = (() => {
           items.length
             ? items
                 .map(
-                  e => `<div class="admin-row">
-                    <div><small>${e.start_date} · ${esc(e.mode)}</small><h3>${esc(e.title)}</h3><span>${e.photos.length} 張活動紀錄照片</span></div><button class="pill" data-edit="${e.id}">編輯</button></div>`,
+                  e => `<div class="admin-row${kind === 'community' ? ' community-row' : ''}">
+                    ${kind === 'community' ? `<div class="admin-poster">${e.poster && media(e.poster) ? `<img src="${esc(media(e.poster))}" alt="${esc(e.title)} 海報" loading="lazy">` : '<span>無海報</span>'}</div>` : ''}
+                    <div class="admin-row-info"><small>${esc(e.start_date)} · ${esc(e.mode)}</small><h3>${esc(e.title)}</h3><span>${e.photos.length} 張活動紀錄照片</span></div>
+                    <div class="admin-row-actions"><button class="pill" type="button" data-edit="${esc(e.id)}">編輯</button>${kind === 'community' ? `<button class="pill admin-delete" type="button" data-delete="${esc(e.id)}" ${data.canDeleteCommunityEvents ? '' : 'disabled title="刪除功能尚未啟用"'}>刪除</button>` : ''}</div></div>`,
                 )
                 .join('')
             : '<p>此分類目前沒有活動。</p>'
-        }</div><button class="pill filled" data-new>＋ 新增${archived ? '歷史活動紀錄' : '活動'}</button><p class="note">活動結束日期早於臺灣當日（${today}）時，會自動顯示於歷史回顧。</p>`,
+        }</div><p class="admin-list-status" role="status" aria-live="polite">${esc(notice)}</p><button class="pill filled" data-new>＋ 新增${archived ? '歷史活動紀錄' : '活動'}</button><p class="note">活動結束日期早於臺灣當日（${today}）時，會自動顯示於歷史回顧。</p>`,
       );
       d.querySelector('[data-new]').onclick = () => editor(kind, archived);
       d.querySelectorAll('[data-edit]').forEach(
@@ -284,6 +286,29 @@ window.HaodaoEvents = (() => {
               all.find(e => e.id === b.dataset.edit),
             )),
       );
+      d.querySelectorAll('[data-delete]').forEach(b => {
+        b.onclick = async () => {
+          const event = all.find(item => item.id === b.dataset.delete);
+          if (
+            !event ||
+            !confirm('確定刪除「' + event.title + '」？此操作無法復原；已有報名的活動不會被刪除。')
+          )
+            return;
+          const status = d.querySelector('.admin-list-status');
+          b.disabled = true;
+          const edit = b.closest('.admin-row').querySelector('[data-edit]');
+          edit.disabled = true;
+          status.textContent = '正在刪除活動…';
+          try {
+            await api('events/delete', { id: event.id, revision: event.revision });
+            await dashboard(kind, archived, '已刪除活動：' + event.title);
+          } catch (error) {
+            status.textContent = error.message;
+            b.disabled = false;
+            edit.disabled = false;
+          }
+        };
+      });
       d.querySelectorAll('[data-view]').forEach(
         b => (b.onclick = () => dashboard(kind, b.dataset.view === 'archive')),
       );
