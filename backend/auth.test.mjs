@@ -21,3 +21,26 @@ test('course events ignore regions while community events require a region',asyn
  assert.equal((await save({...base,kind:'community',region:''})).status,400);
  const community=await save({...base,kind:'community'});assert.equal(community.status,200);assert.equal((await community.json()).event.region,'北區');
 });
+
+test('community delete checks authorization, revision, kind and linked registrations',async()=>{
+ const env=environment(),owner=await signIn(env,OWNER);
+ const post=(path,body,account=owner,csrf=account?.data.csrf||'')=>worker.fetch(new Request('https://api.haodao.org/api/'+path,{method:'POST',headers:{Origin:'https://www.haodao.org',Cookie:account?.cookie||'','Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)}),env,{});
+ const base={title:'Test delete',kind:'community',start_date:'2026-12-30',end_date:'2026-12-30',mode:'線上',region:'北區',description:'Testing'};
+ const e=(await (await post('events',base)).json()).event;
+ assert.equal((await post('events/delete',{id:e.id,revision:e.revision},null)).status,401);
+ assert.equal((await post('events/delete',{id:e.id,revision:e.revision},owner,'bad')).status,403);
+ assert.equal((await post('events/delete',{id:e.id,revision:e.revision+1})).status,409);
+ const course=(await (await post('events',{...base,kind:'courses'})).json()).event;
+ assert.equal((await post('events/delete',{id:course.id,revision:course.revision})).status,404);
+ const linked=(await (await post('events',base)).json()).event;
+ env.db.prepare("INSERT INTO registrations(id,request_id,event_id,name,phone,line_id,city,created_at) VALUES(?,?,?,?,?,?,?,?)").run('r','request',linked.id,'Test','0900000000','line','臺北市','2026-12-29');
+ assert.equal((await post('events/delete',{id:linked.id,revision:linked.revision})).status,409);
+ assert.equal(env.db.prepare('SELECT count(*) AS n FROM registrations').get().n,1);
+ await changeUser(env,await getSession(request(owner.cookie),env),{action:'add',email:'editor@gmail.com'});
+ const editor=await signIn(env,'editor@gmail.com');
+ assert.equal((await post('events/delete',{id:e.id,revision:e.revision},editor)).status,200);
+ assert.equal(env.db.prepare('SELECT id FROM events WHERE id=?').get(e.id),undefined);
+ assert.equal((await post('events/delete',{id:e.id,revision:e.revision})).status,404);
+ assert.equal(env.db.prepare('SELECT count(*) AS n FROM events').get().n,2);
+});
+
